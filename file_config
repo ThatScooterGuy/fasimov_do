@@ -1,0 +1,12 @@
+${cache_dir}/fasimov_do
+  /fasimov_dep_cache.json
+  /years
+    /${year}
+      /transcribe
+        /${folder_object}
+      /temp
+        /${zip_object}
+      /artifacts
+        /${artifact_object}
+      /bindings
+        /${bindings}
