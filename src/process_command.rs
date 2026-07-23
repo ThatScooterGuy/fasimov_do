@@ -1,3 +1,5 @@
+use std::sync::RwLock;
+
 use clap::{Args, Parser, Subcommand};
 
 #[derive(Parser)]
@@ -9,18 +11,18 @@ pub struct Arguments {
     #[command(subcommand)]
     pub main_command: MainCommand,
 
-    #[arg(long, short = 'Q', global = true, help = "Suppress output messages")]
+    #[arg(long, short = 'q', global = true, help = "Suppress output messages")]
     pub quiet: bool,
     #[arg(
         long,
-        short = 'V',
+        short = 'v',
         global = true,
         help = "prints all commands run and results"
     )]
     pub verbose: bool,
     #[arg(
         long,
-        short = 'Y',
+        short = 'y',
         global = true,
         help = "automatically accepts all prompts"
     )]
@@ -66,8 +68,24 @@ pub struct Requests {
     pub yes: bool,
 }
 
+pub static REQUESTS: std::sync::LazyLock<RwLock<Requests>> = std::sync::LazyLock::new(|| {
+    RwLock::new(Requests {
+        quiet: false,
+        verbose: false,
+        yes: false,
+    })
+});
+
 impl Arguments {
     pub fn run_args(self) {
+        let mut requests = REQUESTS.write().unwrap();
+        *requests = Requests {
+            quiet: self.quiet,
+            verbose: self.verbose,
+            yes: self.yes,
+        };
+        drop(requests);
+
         match self.main_command {
             MainCommand::Initialize(_year) => {}
             MainCommand::Sim => {}
