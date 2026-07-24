@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, path::PathBuf};
 
-pub fn get_year(year: u16) -> Option<Year> {
+pub fn get_year(_year: u16) -> Option<Year> {
     let data: Data = serde_json::from_str(
         r#"{
       "latest_year": 2026,
