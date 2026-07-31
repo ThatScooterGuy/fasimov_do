@@ -2,7 +2,7 @@ use std::{
     collections::BTreeMap,
     fs::OpenOptions,
     path::{Path, PathBuf},
-    sync::LazyLock,
+    sync::{Arc, LazyLock},
 };
 
 use anyhow::Context;
@@ -22,7 +22,11 @@ static DEPENDENCY_URL: &'static str = "https://gist.githubusercontent.com/ThatSc
 #[allow(unused)]
 static TEST_URL: &'static str = "http://speedtest.tele2.net/100MB.zip";
 
-static CACHE_DIR: LazyLock<Option<PathBuf>> =
+pub fn into_cache_error(opt: Option<&PathBuf>) -> anyhow::Result<&PathBuf> {
+    Ok(opt.context("failed to get cache dir")?)
+}
+
+pub static CACHE_DIR: LazyLock<Option<PathBuf>> =
     LazyLock::new(|| Some(dirs::cache_dir()?.join("fasimov_do")));
 
 async fn read_file(path: &Path) -> anyhow::Result<Vec<u8>> {
@@ -33,11 +37,11 @@ async fn read_file(path: &Path) -> anyhow::Result<Vec<u8>> {
 }
 
 async fn create_dirs(year: u16) -> anyhow::Result<()> {
-    let mut year_path = CACHE_DIR
-        .as_ref()
-        .context("failed to find a cache directory")?
-        .join("years")
-        .join(year.to_string());
+    let mut year_path = PathBuf::from_iter([
+        into_cache_error(CACHE_DIR.as_ref())?,
+        Path::new("years"),
+        Path::new(&year.to_string()),
+    ]);
     tokio::fs::create_dir_all(&year_path).await?;
 
     for path in ["transcribe", "temp", "libraries", "bindings"] {
@@ -53,11 +57,11 @@ async fn create_dirs(year: u16) -> anyhow::Result<()> {
 }
 
 async fn no_installation(year: u16) -> anyhow::Result<()> {
-    let dir = CACHE_DIR
-        .as_ref()
-        .context("failed to find a cache directory")?
-        .join("years")
-        .join(year.to_string());
+    let dir = PathBuf::from_iter([
+        into_cache_error(CACHE_DIR.as_ref())?,
+        Path::new("years"),
+        Path::new(&year.to_string()),
+    ]);
     if dir.exists() {
         return Err(anyhow::anyhow!(format!(
             "installation already exists at '{}'",
@@ -75,7 +79,13 @@ pub async fn fetch_dependencies(_lock: &Lock, year: u16) -> anyhow::Result<()> {
 
     let year_info = fetch_year_info(&mp, year).await?;
     create_dirs(year_info.year).await?;
-    download_libraries(&mp, &year_info.libraries, year_info.year).await?;
+    let handle = tokio::spawn(download_sources(
+        mp.clone(),
+        year_info.transcribe.clone(),
+        year,
+    ));
+    download_libraries(mp.clone(), year_info.libraries.clone(), year_info.year).await?;
+    handle.await??;
     eprintln!("{}", "all dependencies downloaded".bright_green().bold());
     Ok(())
 }
@@ -87,12 +97,10 @@ async fn update_dependencie_cache(mp: &MultiProgress) -> anyhow::Result<()> {
     let length = response.content_length();
     let mut stream = response.bytes_stream();
     let mut writer = BufWriter::new(
-        File::create(
-            CACHE_DIR
-                .as_ref()
-                .context("failed to find a cache directory")?
-                .join("fasimov_dep_cache.json"),
-        )
+        File::create(PathBuf::from_iter([
+            into_cache_error(CACHE_DIR.as_ref())?,
+            Path::new("fasimov_dep_cache.json"),
+        ]))
         .await?,
     );
     let callback = async |ticker: &mut crate::ui::DownloadTicker| -> anyhow::Result<()> {
@@ -111,10 +119,10 @@ async fn update_dependencie_cache(mp: &MultiProgress) -> anyhow::Result<()> {
 
 async fn fetch_year_info(mp: &MultiProgress, year: u16) -> anyhow::Result<Year> {
     let mut updated = false;
-    let path = CACHE_DIR
-        .as_ref()
-        .context("failed to find a cache directory")?
-        .join("fasimov_dep_cache.json");
+    let path = PathBuf::from_iter([
+        into_cache_error(CACHE_DIR.as_ref())?,
+        Path::new("fasimov_dep_cache.json"),
+    ]);
 
     if !path.exists() {
         updated = true;
@@ -155,9 +163,7 @@ async fn fetch_year_info(mp: &MultiProgress, year: u16) -> anyhow::Result<Year> 
 pub struct Lock(#[allow(dead_code)] std::fs::File);
 
 pub fn get_lock() -> anyhow::Result<Lock> {
-    let cache_dir = CACHE_DIR
-        .as_ref()
-        .context("failed to find a cache directory")?;
+    let cache_dir = into_cache_error(CACHE_DIR.as_ref())?;
 
     std::fs::create_dir_all(cache_dir)?;
 
@@ -169,43 +175,54 @@ pub fn get_lock() -> anyhow::Result<Lock> {
 
     if file.try_lock_exclusive().is_err() {
         eprintln!("waiting on file lock");
-    };
-    file.lock_exclusive().context("failed to obtain lock")?;
+        file.lock_exclusive().context("failed to obtain lock")?;
+    }
     Ok(Lock(file))
 }
 
-async fn download_libraries(
-    mp: &MultiProgress,
-    libraries: &Vec<Library>,
+async fn download_sources(
+    mp: MultiProgress,
+    transcribes: Arc<Vec<Transcribe>>,
     year: u16,
 ) -> anyhow::Result<()> {
-    for handle in async_scoped::TokioScope::scope_and_block(|s| {
-        for library in libraries {
-            s.spawn(download_library(mp, library, year));
-        }
-    })
-    .1
-    {
-        handle??;
+    let mut handles = Vec::new();
+    for (idx, _) in transcribes.iter().enumerate() {
+        let mp = mp.clone();
+        let transcribes = transcribes.clone();
+        handles.push(tokio::spawn(download_source(mp, transcribes, year, idx)));
+    }
+    for handle in handles {
+        handle.await??;
     }
     Ok(())
 }
 
-async fn download_library(mp: &MultiProgress, library: &Library, year: u16) -> anyhow::Result<()> {
-    let request = reqwest::get(&library.url).await?;
+async fn download_source(
+    mp: MultiProgress,
+    transcribes: Arc<Vec<Transcribe>>,
+    year: u16,
+    idx: usize,
+) -> anyhow::Result<()> {
+    let transcribe = &transcribes[idx];
+    let get_method = match &transcribe.fetch_method {
+        FetchMethod::Github { user, repo, tag } => {
+            format!(
+                "https://github.com/{}/{}/archive/refs/tags/{}.zip",
+                user, repo, tag
+            )
+        }
+    };
+
+    let request = reqwest::get(&get_method).await?;
     let length = request.content_length();
     let mut reader = request.bytes_stream();
-    let path = {
-        let mut path = CACHE_DIR
-            .as_ref()
-            .context("failed to get cache dir")?
-            .to_path_buf();
-        path.push("years");
-        path.push(year.to_string());
-        path.push("libraries");
-        path.push(&library.save_as);
-        path
-    };
+    let path = PathBuf::from_iter([
+        CACHE_DIR.as_ref().context("failed to get cache dir")?,
+        Path::new("years"),
+        Path::new(&year.to_string()),
+        Path::new("temp"),
+        Path::new(&transcribe.name),
+    ]);
     let mut writer = BufWriter::new(File::create(&path).await.unwrap());
     let callback = async move |ticker: &mut DownloadTicker| -> anyhow::Result<()> {
         while let Some(chunk) = reader.next().await {
@@ -216,7 +233,54 @@ async fn download_library(mp: &MultiProgress, library: &Library, year: u16) -> a
         writer.flush().await?;
         Ok(())
     };
-    ui::download_visual_callback(mp, &library.link_as, callback, length).await
+    ui::download_visual_callback(&mp, &transcribe.name, callback, length).await
+}
+
+async fn download_libraries(
+    mp: MultiProgress,
+    libraries: Arc<Vec<Library>>,
+    year: u16,
+) -> anyhow::Result<()> {
+    let mut handles = Vec::new();
+    for (idx, _) in libraries.iter().enumerate() {
+        let mp = mp.clone();
+        let libraries = libraries.clone();
+        handles.push(tokio::spawn(download_library(mp, libraries, year, idx)));
+    }
+    for handle in handles {
+        handle.await??;
+    }
+    Ok(())
+}
+
+async fn download_library(
+    mp: MultiProgress,
+    libraries: Arc<Vec<Library>>,
+    year: u16,
+    library_idx: usize,
+) -> anyhow::Result<()> {
+    let library = &libraries[library_idx];
+    let request = reqwest::get(&library.url).await?;
+    let length = request.content_length();
+    let mut reader = request.bytes_stream();
+    let path = PathBuf::from_iter([
+        into_cache_error(CACHE_DIR.as_ref())?,
+        Path::new("years"),
+        Path::new(&year.to_string()),
+        Path::new("libraries"),
+        Path::new(&library.save_as),
+    ]);
+    let mut writer = BufWriter::new(File::create(&path).await.unwrap());
+    let callback = async move |ticker: &mut DownloadTicker| -> anyhow::Result<()> {
+        while let Some(chunk) = reader.next().await {
+            let chunk = chunk?;
+            writer.write_all(&chunk).await?;
+            ticker.tick(chunk.len() as u64);
+        }
+        writer.flush().await?;
+        Ok(())
+    };
+    ui::download_visual_callback(&mp, &library.link_as, callback, length).await
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize, serde::Serialize)]
@@ -228,8 +292,8 @@ pub struct Dependencies {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize, serde::Serialize)]
 pub struct Year {
     pub year: u16,
-    pub libraries: Vec<Library>,
-    pub transcribe: Vec<Transcribe>,
+    pub libraries: Arc<Vec<Library>>,
+    pub transcribe: Arc<Vec<Transcribe>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize, serde::Serialize)]
@@ -251,8 +315,12 @@ pub struct Transcribe {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize, serde::Serialize)]
 pub enum FetchMethod {
-    #[serde(rename = "git")]
-    Git { url: String, tag: String },
+    #[serde(rename = "github")]
+    Github {
+        user: String,
+        repo: String,
+        tag: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize, serde::Serialize)]

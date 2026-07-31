@@ -20,37 +20,31 @@ pub struct Arguments {
         help = "prints all commands run and results"
     )]
     pub verbose: bool,
-    #[arg(
-        long,
-        short = 'y',
-        global = true,
-        help = "automatically accepts all prompts"
-    )]
-    pub yes: bool,
 }
 
 #[derive(Subcommand)]
 #[command(name = "command", about = "The command to run")]
 pub enum MainCommand {
-    #[command(about = "Initialize a version of fasimov")]
-    Initialize(InitializationYear),
+    #[command(about = "installs a version of fasimov")]
+    Install(InstallationYear),
     #[command(subcommand, about = "builds the project but does nothing with it")]
     Build(BuildTarget),
-    #[command(about = "Simulate the robot using bevy")]
+    #[command(about = "simulate the robot using bevy")]
     Sim,
-    #[command(about = "Deploy the code to the robot")]
+    #[command(about = "deploy the code to the robot")]
     Deploy,
+    #[command(about = "remove a target / fix instalation")]
+    Remove {
+        #[command(subcommand)]
+        target: RemoveTarget,
+    },
 }
 
 #[derive(Args)]
 #[command(name = "year")]
-pub struct InitializationYear {
-    #[arg(
-        long,
-        short = 'Y',
-        help = "year to initialize, defaults to the latest year"
-    )]
-    pub year: Option<u16>,
+pub struct InstallationYear {
+    #[arg(long, short = 'y', help = "year to initialize")]
+    pub year: u16,
 }
 
 #[derive(Subcommand)]
@@ -62,35 +56,52 @@ pub enum BuildTarget {
     Roborio,
 }
 
+#[derive(Subcommand)]
+#[command(name = "target")]
+pub enum RemoveTarget {
+    #[command(about = "remove a year")]
+    Year(#[command(subcommand)] RemoveYear),
+    #[command(about = "remove the dependency cache", name = "dep-cache")]
+    DepCache,
+}
+
+#[derive(Args)]
+pub struct RemoveYear {
+    #[arg(long, short = 'y', help = "year to remove")]
+    year: u16,
+}
+
 pub struct Requests {
     pub quiet: bool,
     pub verbose: bool,
-    pub yes: bool,
 }
 
 pub static REQUESTS: std::sync::LazyLock<RwLock<Requests>> = std::sync::LazyLock::new(|| {
     RwLock::new(Requests {
         quiet: false,
         verbose: false,
-        yes: false,
     })
 });
 
 impl Arguments {
-    pub fn run_args(self) {
+    pub fn run_args(self, lock: &crate::download::Lock) -> anyhow::Result<()> {
         let mut requests = REQUESTS.write().unwrap();
         *requests = Requests {
             quiet: self.quiet,
             verbose: self.verbose,
-            yes: self.yes,
         };
         drop(requests);
 
         match self.main_command {
-            MainCommand::Initialize(_year) => {}
+            MainCommand::Install(year) => crate::install::install_year(lock, year.year)?,
             MainCommand::Sim => {}
             MainCommand::Deploy => {}
             MainCommand::Build(_target) => {}
+            MainCommand::Remove { target } => match target {
+                RemoveTarget::Year(RemoveYear { year }) => crate::remove::remove_year(year)?,
+                RemoveTarget::DepCache => crate::remove::remove_dep_cache()?,
+            },
         }
+        Ok(())
     }
 }

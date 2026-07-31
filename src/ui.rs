@@ -95,10 +95,10 @@ async fn download_spinner_with_callback<
                         "    ==              ",
                         "   ==               ",
                         "  ==                ",
-                        " ==                 ",
+                        "-==                 ",
                         "====================",
                     ])
-                    .template("     └─── [{spinner}] {msg}")?,
+                    .template("     └─── [{spinner:}] {msg}")?,
             )
             .with_finish(ProgressFinish::AndLeave)
             .with_message(
