@@ -72,7 +72,7 @@ async fn no_installation(year: u16) -> anyhow::Result<()> {
 }
 
 #[tokio::main]
-pub async fn fetch_dependencies(_lock: &Lock, year: u16) -> anyhow::Result<()> {
+pub async fn fetch_dependencies(_lock: &Lock, year: u16) -> anyhow::Result<Year> {
     no_installation(year).await?;
     eprintln!("──── {}", "downloading dependencies".bright_blue().bold());
     let mp = MultiProgress::new();
@@ -87,7 +87,7 @@ pub async fn fetch_dependencies(_lock: &Lock, year: u16) -> anyhow::Result<()> {
     download_libraries(mp.clone(), year_info.libraries.clone(), year_info.year).await?;
     handle.await??;
     eprintln!("{}", "all dependencies downloaded".bright_green().bold());
-    Ok(())
+    Ok(year_info)
 }
 
 async fn update_dependencie_cache(mp: &MultiProgress) -> anyhow::Result<()> {
@@ -133,7 +133,7 @@ async fn fetch_year_info(mp: &MultiProgress, year: u16) -> anyhow::Result<Year> 
 
     let mut dependencies: Dependencies = serde_json::from_slice(&buf).with_context(|| {
         format!(
-            "failed to parse cache file at '{}', consider clearing the cache",
+            "failed to parse cache file at '{}', consider clearing the cache with 'fasimov_do remove dep-cache'",
             path.display()
         )
     })?;
@@ -144,7 +144,7 @@ async fn fetch_year_info(mp: &MultiProgress, year: u16) -> anyhow::Result<Year> 
         let buf = read_file(&path).await?;
         let mut dependencies: Dependencies = serde_json::from_slice(&buf).with_context(|| {
             format!(
-                "failed to parse cache file at '{}', consider clearing the cache",
+                "failed to parse cache file at '{}', consider clearing the cache with 'fasimov_do remove dep-cache'",
                 path.display()
             )
         })?;
@@ -221,7 +221,7 @@ async fn download_source(
         Path::new("years"),
         Path::new(&year.to_string()),
         Path::new("temp"),
-        Path::new(&transcribe.name),
+        Path::new(&format!("{}.zip", transcribe.name)),
     ]);
     let mut writer = BufWriter::new(File::create(&path).await.unwrap());
     let callback = async move |ticker: &mut DownloadTicker| -> anyhow::Result<()> {
@@ -325,8 +325,18 @@ pub enum FetchMethod {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize, serde::Serialize)]
 pub struct CompileInstruction {
-    pub headers: Vec<PathBuf>,
+    pub header: PathBuf,
     pub includes: Vec<PathBuf>,
     pub allow_list: Vec<String>,
     pub save_as: String,
+}
+
+impl FetchMethod {
+    pub fn get_path(&self) -> String {
+        match self {
+            FetchMethod::Github { repo, tag, .. } => {
+                format!("{}-{}", repo, tag.strip_prefix('v').unwrap_or(tag))
+            }
+        }
+    }
 }

@@ -2,10 +2,11 @@
 name = "fasimov_do"
 version = "0.1.0"
 edition = "2024"
+description = "a helper crate to fasimov for installing years and deploying code to the roborio"
+license = "MIT"
 
 [dependencies]
 anyhow = "1.0.104"
-async-scoped = { version = "0.9.0", features = ["use-tokio"] }
 bindgen = "0.72.1"
 clap = { version = "4.6.2", features = ["derive"] }
 colored = "3.1.1"
@@ -13,7 +14,7 @@ dirs = "6.0.0"
 fs2 = "0.4.3"
 futures-util = "0.3.33"
 indicatif = "0.18.6"
-openssh = "0.11.6"
+rayon = "1.12.0"
 reqwest = { version = "0.13.4", features = ["stream"] }
 serde = { version = "1.0.228", features = ["derive", "rc"] }
 serde_json = "1.0.151"

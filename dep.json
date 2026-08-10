@@ -66,14 +66,14 @@
           },
           "compile_instructions": [
             {
-              "headers": ["hal/src/main/native/include/wpi/hal/HAL.h"],
+              "header": "hal/src/main/native/include/hal/HAL.h",
               "includes": [
-                "hal/src/main/native/include/",
+                "hal/src/main/native/include",
                 "hal/src/generated/main/native/include",
                 "wpiutil/src/main/native/include"
               ],
               "allow_list": ["HAL_.*"],
-              "save_as": "bindings/wpilib.rs"
+              "save_as": "wpilib.rs"
             }
           ]
         }

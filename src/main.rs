@@ -5,6 +5,7 @@ use clap::Parser;
 use colored::Colorize;
 
 pub mod build;
+pub mod compile;
 pub mod deploy;
 pub mod download;
 pub mod initialize;
