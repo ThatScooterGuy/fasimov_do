@@ -72,6 +72,7 @@ fn transpile(
 
     let mut builder = bindgen::builder()
         .clang_arg("--target=armv7-unknown-linux-gnueabi")
+        .clang_arg("-mfloat-abi=softfp")
         .clang_args(instructions.includes.iter().map(|i| {
             format!(
                 "-I{}",
