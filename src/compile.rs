@@ -79,6 +79,8 @@ fn transpile(
                 PathBuf::from_iter([&*source_folder, &**i]).display()
             )
         }))
+        .layout_tests(true)
+        .derive_default(true)
         .header(target_file.to_str().with_context(|| {
             format!(
                 "local file path was not valid utf8: '{}'",
