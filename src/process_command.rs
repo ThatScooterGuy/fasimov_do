@@ -38,6 +38,11 @@ pub enum MainCommand {
         #[command(subcommand)]
         target: RemoveTarget,
     },
+    #[command(about = "transpiles c++ dependencies into rust (not needed for normal usage)")]
+    Transpile {
+        #[arg(long, short = 'y', help = "year to transpile")]
+        year: u16,
+    },
 }
 
 #[derive(Args)]
@@ -101,6 +106,10 @@ impl Arguments {
                 RemoveTarget::Year(RemoveYear { year }) => crate::remove::remove_year(year)?,
                 RemoveTarget::DepCache => crate::remove::remove_dep_cache()?,
             },
+            MainCommand::Transpile { year } => {
+                let year_info = crate::download::download_transcribe(lock, year)?;
+                crate::compile::compile(year, year_info.transcribe.clone())?;
+            }
         }
         Ok(())
     }

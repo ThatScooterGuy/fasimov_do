@@ -72,20 +72,26 @@ async fn no_installation(year: u16) -> anyhow::Result<()> {
 }
 
 #[tokio::main]
-pub async fn fetch_dependencies(_lock: &Lock, year: u16) -> anyhow::Result<Year> {
+pub async fn fetch_dependencies(_lock: &Lock, year: u16) -> anyhow::Result<()> {
     no_installation(year).await?;
     eprintln!("──── {}", "downloading dependencies".bright_blue().bold());
     let mp = MultiProgress::new();
 
     let year_info = fetch_year_info(&mp, year).await?;
     create_dirs(year_info.year).await?;
-    let handle = tokio::spawn(download_sources(
-        mp.clone(),
-        year_info.transcribe.clone(),
-        year,
-    ));
-    download_libraries(mp.clone(), year_info.libraries.clone(), year_info.year).await?;
-    handle.await??;
+    download_libraries(mp.clone(), year_info.libraries.clone(), year).await?;
+    eprintln!("{}", "all dependencies downloaded".bright_green().bold());
+    Ok(())
+}
+
+#[tokio::main]
+pub async fn download_transcribe(_lock: &Lock, year: u16) -> anyhow::Result<Year> {
+    eprintln!("{}", "downloading dependencies".bright_blue().bold());
+
+    let mp = MultiProgress::new();
+    let year_info = fetch_year_info(&mp, year).await?;
+    create_dirs(year_info.year).await?;
+    download_sources(mp.clone(), year_info.transcribe.clone(), year).await?;
     eprintln!("{}", "all dependencies downloaded".bright_green().bold());
     Ok(year_info)
 }
